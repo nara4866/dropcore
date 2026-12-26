@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DropCore — LAN高速転送</title>
+<style>
+:root{--bg:#0b0f17;--card:#141b27;--line:#243044;--txt:#e6edf7;--sub:#8ea0b8;--acc:#3b82f6;--acc2:#22c55e;--err:#ef4444}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt);min-height:100vh;padding:20px}
+.wrap{max-width:920px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;gap:12px}
+.brand{display:flex;align-items:center;gap:10px}
+.logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#3b82f6,#06b6d4);display:grid;place-items:center;font-weight:800;color:#fff;font-size:18px}
+h1{font-size:20px;letter-spacing:.3px}
+.badge{font-size:12px;padding:4px 10px;border-radius:999px;background:#1e293b;color:var(--sub);border:1px solid var(--line)}
+.badge.ok{color:#4ade80;border-color:#166534;background:#052e16}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:740px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px}
+.card h2{font-size:15px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center}
+.drop{border:2px dashed #334155;border-radius:12px;padding:28px 16px;text-align:center;cursor:pointer;transition:.15s;background:#0f1623}
+.drop.over{border-color:var(--acc);background:#172554}
+.drop p{color:var(--sub);font-size:13px;margin-top:6px}
+.btn{background:var(--acc);color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer}
+.btn:hover{filter:brightness(1.1)}
+.btn.sec{background:#1e293b;color:#e2e8f0;border:1px solid var(--line)}
+.list{display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto}
+.item{background:#0f1623;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:6px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.meta{font-size:12px;color:var(--sub);white-space:nowrap}
+.bar{height:5px;background:#1e293b;border-radius:99px;overflow:hidden}
+.bar>i{display:block;height:100%;background:linear-gradient(90deg,#3b82f6,#22c55e);width:0%;transition:width .1s}
+textarea{width:100%;min-height:84px;background:#0f1623;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:10px;font-size:13px;resize:vertical;font-family:inherit}
+.clip-item{background:#0f1623;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.clip-txt{white-space:pre-wrap;word-break:break-word;flex:1;max-height:90px;overflow:auto}
+#pinOverlay{position:fixed;inset:0;background:rgba(8,12,20,.92);display:none;place-items:center;z-index:20}
+.pinBox{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px;width:300px;text-align:center;display:flex;flex-direction:column;gap:12px}
+.pinBox input{font-size:24px;letter-spacing:8px;text-align:center;padding:10px;border-radius:10px;background:#0f1623;border:1px solid var(--line);color:#fff}
+.toast{position:fixed;bottom:18px;right:18px;background:#1e293b;border:1px solid var(--line);color:#fff;padding:10px 14px;border-radius:10px;font-size:13px;opacity:0;transition:.2s;pointer-events:none}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">D</div>
+      <div>
+        <h1>DropCore</h1>
+        <div class="meta">LAN完結・超高速ローカル転送</div>
+      </div>
+    </div>
+    <span id="wsBadge" class="badge">接続中...</span>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>PC → スマホ 送信 <span id="speedMeta" class="meta">待機中</span></h2>
+      <div id="dropZone" class="drop">
+        <strong>ここにファイルをドロップ</strong>
+        <p>またはクリックして選択（複数・大容量対応 / 最大3並列）</p>
+        <input id="fileInput" type="file" multiple hidden>
+      </div>
+      <div id="uploadList" class="list"></div>
+    </section>
+
+    <section class="card">
+      <h2>スマホ → PC 受信 <button id="refreshBtn" class="btn sec" style="padding:5px 10px;font-size:12px">更新</button></h2>
+      <div id="phoneFiles" class="list"><div class="meta">スマホ側で「ファイルを共有」を選ぶとここに表示されます</div></div>
+    </section>
+
+    <section class="card" style="grid-column:1/-1">
+      <h2>クリップボード即時同期 <span class="meta">Ctrl+V でそのまま送信可</span></h2>
+      <div class="row" style="align-items:stretch">
+        <textarea id="clipInput" placeholder="テキストやURLを入力・貼り付け (Ctrl+Enter で送信)"></textarea>
+      </div>
+      <div class="row">
+        <span class="meta">HTTP環境でもワンクリックコピー対応</span>
+        <button id="sendClipBtn" class="btn">スマホへ送信</button>
+      </div>
+      <div id="clipList" class="list"></div>
+    </section>
+  </div>
+</div>
+
+<div id="pinOverlay">
+  <div class="pinBox">
+    <h3>4桁PINを入力</h3>
+    <div class="meta">スマホ画面に表示されたPINを入力してください</div>
+    <input id="pinInput" type="text" inputmode="numeric" maxlength="4" placeholder="0000">
+    <button id="pinBtn" class="btn">接続</button>
+    <div id="pinErr" class="meta" style="color:var(--err)"></div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let ws=null, queue=[], active=0;
+
+function toast(msg){
+  const t=$('toast'); t.textContent=msg; t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'),2200);
+}
+function fmtSize(b){
+  if(b<1024)return b+' B';
+  if(b<1048576)return (b/1024).toFixed(1)+' KB';
+  if(b<1073741824)return (b/1048576).toFixed(2)+' MB';
+  return (b/1073741824).toFixed(2)+' GB';
+}
+function copyText(txt){
+  if(navigator.clipboard&&window.isSecureContext){
+    navigator.clipboard.writeText(txt).then(()=>toast('コピーしました')).catch(()=>fallbackCopy(txt));
+  }else{fallbackCopy(txt);}
+}
+function fallbackCopy(txt){
+  const ta=document.createElement('textarea');
+  ta.value=txt; ta.style.position='fixed'; ta.style.opacity='0';
+  document.body.appendChild(ta); ta.focus(); ta.select();
+  try{document.execCommand('copy'); toast('コピーしました');}catch(e){toast('コピーに失敗しました');}
+  document.body.removeChild(ta);
+}
+function addClipUI(txt){
+  const div=document.createElement('div'); div.className='clip-item';
+  const span=document.createElement('div'); span.className='clip-txt'; span.textContent=txt;
+  const btn=document.createElement('button'); btn.className='btn sec'; btn.textContent='コピー';
+  btn.onclick=()=>copyText(txt);
+  div.append(span,btn);
+  $('clipList').prepend(div);
+  while($('clipList').children.length>20)$('clipList').lastChild.remove();
+}
+
+async function init(){
+  const r=await fetch('/api/status');
+  if(r.status===401){$('pinOverlay').style.display='grid'; $('pinInput').focus(); return;}
+  $('pinOverlay').style.display='none';
+  loadPhoneFiles();
+  loadClips();
+  connectWS();
+}
+$('pinBtn').onclick=async()=>{
+  const r=await fetch('/api/auth',{method:'POST',body:$('pinInput').value.trim()});
+  if(r.ok){init();}else{$('pinErr').textContent='PINが違います';}
+};
+$('pinInput').onkeydown=e=>{if(e.key==='Enter')$('pinBtn').click();};
+
+async function loadPhoneFiles(){
+  const r=await fetch('/api/files');
+  if(!r.ok)return;
+  const files=await r.json();
+  const box=$('phoneFiles'); box.innerHTML='';
+  if(!files.length){box.innerHTML='<div class="meta">スマホ側で「ファイルを共有」を選ぶとここに表示されます</div>';return;}
+  for(const f of files){
+    const d=document.createElement('div'); d.className='item';
+    d.innerHTML='<div class="row"><span class="name"></span><a class="btn sec" style="padding:5px 10px;text-decoration:none;font-size:12px">DL</a></div><div class="meta"></div>';
+    d.querySelector('.name').textContent=f.name;
+    d.querySelector('.meta').textContent=fmtSize(f.size);
+    const a=d.querySelector('a');
+    a.href='/api/download/'+encodeURIComponent(f.name);
+    a.download=f.name;
+    box.appendChild(d);
+  }
+}
+$('refreshBtn').onclick=loadPhoneFiles;
+
+async function loadClips(){
+  const r=await fetch('/api/clipboard');
+  if(!r.ok)return;
+  const list=await r.json();
+  $('clipList').innerHTML='';
+  for(const t of list)addClipUI(t);
+}
+
+function connectWS(){
+  const proto=location.protocol==='https:'?'wss://':'ws://';
+  ws=new WebSocket(proto+location.host+'/ws');
+  ws.onopen=()=>{$('wsBadge').textContent='LAN接続中'; $('wsBadge').classList.add('ok');};
+  ws.onclose=()=>{$('wsBadge').textContent='再接続中...'; $('wsBadge').classList.remove('ok'); setTimeout(connectWS,2000);};
+  ws.onmessage=e=>{
+    try{
+      const m=JSON.parse(e.data);
+      if(m.type==='clip'&&m.text){addClipUI(m.text); toast('クリップボードを受信');}
+      else if(m.type==='files'){loadPhoneFiles();}
+    }catch(_){}
+  };
+}
+
+function sendClip(txt){
+  const v=(txt??$('clipInput').value).trim();
+  if(!v)return;
+  if(ws&&ws.readyState===1){ws.send(v); $('clipInput').value=''; toast('スマホへ送信しました');}
+  else{fetch('/api/clipboard',{method:'POST',body:v}).then(()=>{$('clipInput').value=''; toast('送信しました');});}
+}
+$('sendClipBtn').onclick=()=>sendClip();
+$('clipInput').onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter')sendClip();};
+window.addEventListener('paste',e=>{
+  if(document.activeElement===$('clipInput')||document.activeElement===$('pinInput'))return;
+  const txt=e.clipboardData&&e.clipboardData.getData('text');
+  if(txt){sendClip(txt);}
+});
+
+const dz=$('dropZone'), fi=$('fileInput');
+dz.onclick=()=>fi.click();
+dz.ondragover=e=>{e.preventDefault(); dz.classList.add('over');};
+dz.ondragleave=()=>dz.classList.remove('over');
+dz.ondrop=e=>{e.preventDefault(); dz.classList.remove('over'); enqueueFiles(e.dataTransfer.files);};
+fi.onchange=()=>{enqueueFiles(fi.files); fi.value='';};
+
+function enqueueFiles(files){
+  for(const f of files){
+    const el=document.createElement('div'); el.className='item';
+    el.innerHTML='<div class="row"><span class="name"></span><span class="meta">待機</span></div><div class="bar"><i></i></div>';
+    el.querySelector('.name').textContent=f.name+' ('+fmtSize(f.size)+')';
+    $('uploadList').prepend(el);
+    queue.push({file:f, el});
+  }
+  pump();
+}
+function pump(){
+  while(active<3&&queue.length){
+    const job=queue.shift(); active++;
+    uploadOne(job).finally(()=>{active--; pump();});
+  }
+}
+function uploadOne({file,el}){
+  return new Promise(resolve=>{
+    const xhr=new XMLHttpRequest();
+    const meta=el.querySelector('.meta'), bar=el.querySelector('i');
+    const t0=performance.now();
+    xhr.open('PUT','/api/upload?name='+encodeURIComponent(file.name),true);
+    xhr.upload.onprogress=e=>{
+      if(!e.lengthComputable)return;
+      const pct=Math.round((e.loaded/e.total)*100);
+      const sec=Math.max(0.05,(performance.now()-t0)/1000);
+      const mbps=(e.loaded/1048576/sec).toFixed(1);
+      bar.style.width=pct+'%';
+      meta.textContent=pct+'% · '+mbps+' MB/s';
+      $('speedMeta').textContent=mbps+' MB/s';
+    };
+    xhr.onload=()=>{
+      if(xhr.status>=200&&xhr.status<300){bar.style.width='100%'; meta.textContent='完了';}
+      else{meta.textContent='エラー('+xhr.status+')';}
+      resolve();
+    };
+    xhr.onerror=()=>{meta.textContent='通信エラー'; resolve();};
+    xhr.send(file);
+  });
+}
+
+init();
+</script>
+</body>
+</html>
